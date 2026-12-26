@@ -55,12 +55,14 @@
     check(await sb.from('spend_entries').delete().eq('id', id));
   }
 
-  async function getSettings() {
-    const empty = { budget: null, currency: '', rules: {} };
-    if (!user) return Object.assign(empty, read(L_SETTINGS, {}));
+  const DEFAULTS = { currency: 'AED', payday: 20, salary: null, savings: null, fixed: {}, rules: {} };
+
+  async function saved() {
+    if (!user) return read(L_SETTINGS, {});
     const row = check(await sb.from('spend_settings').select('data').maybeSingle());
-    return Object.assign(empty, row ? row.data : {});
+    return row ? row.data : {};
   }
+  async function getSettings() { return Object.assign({}, DEFAULTS, await saved()); }
 
   async function saveSettings(data) {
     if (!user) { write(L_SETTINGS, data); return; }
@@ -77,12 +79,8 @@
     }
     const local = read(L_SETTINGS, null);
     if (local) {
-      const cloud = await getSettings();
-      await saveSettings({
-        budget: cloud.budget ?? local.budget ?? null,
-        currency: cloud.currency || local.currency || '',
-        rules: Object.assign({}, local.rules, cloud.rules),
-      });
+      const cloud = await saved();                 // the account's values win
+      await saveSettings(Object.assign({}, local, cloud, { rules: Object.assign({}, local.rules, cloud.rules) }));
       localStorage.removeItem(L_SETTINGS);
     }
     return rows.length;

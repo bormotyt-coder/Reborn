@@ -6,14 +6,17 @@
   'use strict';
 
   const P = window.SpendParser;
+  const L = window.SpendPlan;
   const S = window.SpendStore;
   const $ = (id) => document.getElementById(id);
   const CATS = Object.fromEntries(P.CATEGORIES);
-  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const WATCH = ['delivery', 'fun'];
+  const USD_TO_AED = 3.6725;                      // the dirham is pegged to the dollar
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   let rows = [];
-  let settings = { budget: null, currency: '', rules: {} };
-  let month = monthOf(today());
+  let settings = { currency: 'AED', payday: 20, salary: null, savings: null, fixed: {}, rules: {} };
+  let period = null;                              // start date of the period on screen
   let filter = null;
   let editing = null;
 
@@ -22,14 +25,14 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
   function today() { return localDate(new Date()); }
-  function monthOf(date) { return date.slice(0, 7); }
-  function shiftMonth(m, n) {
-    const [y, mo] = m.split('-').map(Number);
-    return localDate(new Date(y, mo - 1 + n, 1)).slice(0, 7);
+  const periodOf = (date) => L.periodStart(date, settings.payday);
+  function shortDate(date) {
+    const [, m, d] = date.split('-').map(Number);
+    return `${d} ${MONTHS[m - 1]}`;
   }
-  function monthName(m) {
-    const [y, mo] = m.split('-').map(Number);
-    return `${MONTHS[mo - 1]} ${y}`;
+  function periodName(start) {
+    const [y, m, d] = L.shiftPeriod(start, 1).split('-').map(Number);
+    return `${shortDate(start)} – ${shortDate(localDate(new Date(y, m - 1, d - 1)))}`;
   }
   function dayName(date) {
     if (date === today()) return 'Today';
@@ -48,7 +51,20 @@
       return `${currency} ${n.toFixed(2)}`;
     }
   }
-  const sum = (list) => list.reduce((a, t) => a + Math.round(t.amount * 1000), 0) / 1000;
+  // Whole units, for the plan. Rounds what you have down, never up.
+  function whole(n, currency = settings.currency) {
+    const v = Math.floor(n + 1e-6);
+    return `${currency} ${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+  }
+  const sum = (list) => list.reduce((a, t) => a + Math.round(t.value * 1000), 0) / 1000;
+
+  // The amount in your currency, or null if there is no reliable rate.
+  function inHome(amount, currency) {
+    if (amount === null) return null;
+    if (currency === settings.currency) return amount;
+    if (settings.currency === 'AED' && currency === 'USD') return Math.round(amount * USD_TO_AED * 100) / 100;
+    return null;
+  }
 
   // ── Model: stored row → transaction ────────────────────────
   function model(row) {
@@ -63,25 +79,15 @@
       date: e.date ?? localDate(new Date(row.received_at)),
       note: e.note ?? '',
     };
-    if (t.amount === null && (t.kind === 'expense' || t.kind === 'income')) t.kind = 'review';
+    if (t.amount === null && ['expense', 'income', 'refund'].includes(t.kind)) t.kind = 'review';
+    t.currency = t.currency || settings.currency;
+    t.value = inHome(t.amount, t.currency);
     t.category = e.category ?? P.categorize(t.merchant, settings.rules, row.raw_text);
     if (!CATS[t.category]) t.category = 'other';
     return t;
   }
 
-  function homeCurrency(all) {
-    if (settings.currency) return settings.currency;
-    const count = {};
-    for (const t of all) if (t.currency && t.kind === 'expense') count[t.currency] = (count[t.currency] || 0) + 1;
-    return Object.keys(count).sort((a, b) => count[b] - count[a])[0] || 'USD';
-  }
-
-  function transactions() {
-    const all = rows.map(model);
-    const home = homeCurrency(all);
-    for (const t of all) t.currency = t.currency || home;
-    return { all, home };
-  }
+  const transactions = () => rows.map(model);
 
   // ── DOM helpers ────────────────────────────────────────────
   function el(tag, cls, text) {
@@ -97,62 +103,140 @@
     b.type = 'button';
     const left = el('span', 'row-main');
     const unnamed = t.kind === 'income' ? 'Money in'
+      : t.kind === 'refund' ? 'Refund'
       : t.kind === 'expense' ? CATS[t.category]
         : t.row.raw_text || CATS[t.category];
     left.append(
       el('span', 'row-title', t.merchant || unnamed),
       el('span', 'muted', t.kind === 'review' ? (t.parsed.reason || 'Add the amount')
         : t.kind === 'ignored' ? (t.parsed.reason || 'Ignored')
-          : [t.kind === 'income' ? '' : CATS[t.category], t.note].filter(Boolean).join(' · ')));
-    const right = el('span', 'row-amt' + (t.kind === 'income' ? ' in' : ''),
-      t.amount === null ? '?' : (t.kind === 'income' ? '+' : '') + money(t.amount, t.currency));
+          : [t.kind === 'income' ? '' : t.kind === 'refund' ? 'Refund' : CATS[t.category], t.note,
+            t.value !== null && t.currency !== settings.currency ? `≈ ${money(t.value, settings.currency)}` : ''].filter(Boolean).join(' · ')));
+    const plus = t.kind === 'income' || t.kind === 'refund';
+    const right = el('span', 'row-amt' + (plus ? ' in' : ''),
+      t.amount === null ? '?' : (plus ? '+' : '') + money(t.amount, t.currency));
     b.append(left, right);
     b.addEventListener('click', () => openEdit(t));
     li.append(b);
     return li;
   }
 
+  // ── The daily number ───────────────────────────────────────
+  function renderHero(inPeriod, current) {
+    const home = settings.currency;
+    const state = current ? L.today(inPeriod, settings, today()) : null;
+    const pot = L.pot(settings);
+    const charged = L.charge(inPeriod, settings).total;
+    const spent = sum(inPeriod.filter(t => t.kind === 'expense' && t.value !== null));
+    let label = 'Spent', big = money(spent, home), message = '', bad = false, detail = '';
+
+    if (state && state.pot > 0) {
+      label = 'Safe to spend today';
+      big = whole(Math.max(0, state.leftToday));
+      const payday = shortDate(L.shiftPeriod(period, 1));
+      if (state.leftInPeriod < 0) {
+        bad = true;
+        big = whole(0);
+        message = `You've blown this period by ${whole(Math.ceil(-state.leftInPeriod))}. Spend nothing until ${payday}.`;
+      } else if (state.leftToday < -0.005) {
+        bad = true;
+        message = `Over by ${whole(Math.ceil(-state.leftToday))}.` + (state.tomorrow === null
+          ? ' Payday is tomorrow.' : ` Tomorrow drops to ${whole(state.tomorrow)}.`);
+      } else if (state.spentToday > 0) {
+        message = `${money(state.spentToday, home)} spent of today's ${whole(state.daily)}.`;
+      }
+      detail = `${whole(Math.max(0, state.leftInPeriod))} of ${whole(state.pot)} left · ${state.daysLeft} day${state.daysLeft === 1 ? '' : 's'} to payday`;
+    } else if (pot !== null && pot <= 0) {
+      bad = true;
+      message = 'Bills and savings eat your whole salary. Fix the plan under ⚙︎.';
+    } else if (pot !== null) {
+      message = charged > pot
+        ? `Over the pot by ${whole(Math.ceil(charged - pot))}.`
+        : `${whole(pot - charged)} of ${whole(pot)} unspent.`;
+      bad = charged > pot;
+    }
+
+    $('hero-label').textContent = label;
+    $('total').textContent = big;
+    $('total').classList.toggle('bad', bad);
+    $('message').textContent = message ? (bad ? `⚠ ${message}` : message) : '';
+    $('message').classList.toggle('bad', bad);
+    $('setup-plan').hidden = pot !== null;
+    $('budget').hidden = !(pot > 0);
+    if (pot > 0) {
+      $('meter-fill').style.width = `${Math.max(0, Math.min(100, charged / pot * 100))}%`;
+      $('meter-fill').classList.toggle('over', charged > pot);
+      $('budget-text').textContent = detail;
+    }
+
+    const lines = L.charge(inPeriod, settings).overruns
+      .map(o => `${o.label} ran ${money(o.amount, home)} over what you set aside. It comes out of your daily money.`);
+    const uncounted = inPeriod.filter(t => t.kind === 'expense' && t.value === null);
+    if (uncounted.length) {
+      lines.push('Not counted: ' + uncounted.map(t => money(t.amount, t.currency)).join(', ') + `. Tap each and enter it in ${home}.`);
+    }
+    const income = inPeriod.filter(t => t.kind === 'income' && t.value !== null);
+    if (income.length) lines.push(`Money in: ${money(sum(income), home)}`);
+    $('subtotals').replaceChildren(...lines.map(text => el('div', '', text)));
+  }
+
+  // ── Watch list ─────────────────────────────────────────────
+  function renderWatch(all, inPeriod, current) {
+    const home = settings.currency;
+    const last = L.shiftPeriod(period, -1);
+    // Compare like with like: the same number of days into the last period.
+    const cutoff = current ? L.shiftPeriod(today(), -1) : period;
+    const before = all.filter(t => periodOf(t.date) === last && (!current || t.date <= cutoff));
+    const anyBefore = before.some(t => t.kind === 'expense');
+
+    $('watch').replaceChildren(...WATCH.map(id => {
+      const mine = inPeriod.filter(t => t.kind === 'expense' && t.category === id && t.value !== null);
+      const value = sum(mine);
+      const was = sum(before.filter(t => t.kind === 'expense' && t.category === id && t.value !== null));
+      const b = el('button', 'tile');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(filter === id));
+      b.append(
+        el('span', 'label', CATS[id]),
+        el('span', 'tile-value', money(value, home)),
+        el('span', 'muted', `${mine.length} time${mine.length === 1 ? '' : 's'} this period`));
+      if (anyBefore) {
+        const diff = value - was;
+        const when = current ? 'this point last period' : 'the period before';
+        b.append(el('span', diff > 0 ? 'trend-up' : 'muted',
+          Math.abs(diff) < 0.5 ? `Same as ${when}` : `${diff > 0 ? '▲ Up' : '▼ Down'} ${whole(Math.abs(diff))} on ${when}`));
+      }
+      b.addEventListener('click', () => { filter = filter === id ? null : id; render(); });
+      return b;
+    }));
+  }
+
   // ── Render ─────────────────────────────────────────────────
   function render() {
-    const { all, home } = transactions();
-    const inMonth = all.filter(t => monthOf(t.date) === month);
-    const spent = inMonth.filter(t => t.kind === 'expense');
-    const mine = spent.filter(t => t.currency === home);
+    const all = transactions();
+    const home = settings.currency;
+    const now = periodOf(today());
+    // A new payday setting moves the period boundaries.
+    period = period === null || period >= now ? now : periodOf(period.slice(0, 8) + String(settings.payday).padStart(2, '0'));
+    const current = period === now;
+    const inPeriod = all.filter(t => periodOf(t.date) === period);
+    const mine = inPeriod.filter(t => t.kind === 'expense' && t.value !== null);
     const total = sum(mine);
 
-    $('month-label').textContent = monthName(month);
-    $('next').disabled = month >= monthOf(today());
-    $('total').textContent = money(total, home);
-
-    const budget = settings.budget;
-    $('budget').hidden = !budget;
-    if (budget) {
-      const over = total > budget;
-      $('meter-fill').style.width = `${Math.min(100, total / budget * 100)}%`;
-      $('meter-fill').classList.toggle('over', over);
-      $('budget-text').textContent = over
-        ? `⚠ ${money(total - budget, home)} over your ${money(budget, home)} budget`
-        : `${money(budget - total, home)} left of ${money(budget, home)}`;
-    }
-
-    const lines = [];
-    const others = [...new Set(spent.filter(t => t.currency !== home).map(t => t.currency))];
-    if (others.length) {
-      lines.push('Also spent: ' + others.map(c => money(sum(spent.filter(t => t.currency === c)), c)).join(', '));
-    }
-    const income = inMonth.filter(t => t.kind === 'income' && t.currency === home);
-    if (income.length) lines.push(`Money in: ${money(sum(income), home)}`);
-    $('subtotals').textContent = lines.join(' · ');
+    $('period-label').textContent = periodName(period);
+    $('next').disabled = current;
+    renderHero(inPeriod, current);
+    renderWatch(all, inPeriod, current);
 
     // Needs a look: every month, so nothing gets lost.
     const review = all.filter(t => t.kind === 'review');
     $('review-card').hidden = !review.length;
     $('review').replaceChildren(...review.map(txRow));
 
-    // Categories (home currency)
+    // Categories
     const byCat = P.CATEGORIES.map(([id, name]) => ({ id, name, value: sum(mine.filter(t => t.category === id)) }))
       .filter(c => c.value > 0).sort((a, b) => b.value - a.value);
-    if (filter && !byCat.some(c => c.id === filter)) filter = null;
+    if (filter && !byCat.some(c => c.id === filter) && !WATCH.includes(filter)) filter = null;
     $('cats-card').hidden = !byCat.length;
     $('cats').replaceChildren(...byCat.map(c => {
       const li = el('li');
@@ -170,30 +254,30 @@
       return li;
     }));
 
-    // Six-month trend
-    const months = [-5, -4, -3, -2, -1, 0].map(n => shiftMonth(month, n));
-    const values = months.map(m => sum(all.filter(t => t.kind === 'expense' && t.currency === home && monthOf(t.date) === m)));
+    // Six-period trend
+    const periods = [-5, -4, -3, -2, -1, 0].map(n => L.shiftPeriod(period, n));
+    const values = periods.map(p => sum(all.filter(t => t.kind === 'expense' && t.value !== null && periodOf(t.date) === p)));
     const max = Math.max(...values);
     $('trend-card').hidden = values.filter(v => v > 0).length < 2;
-    $('trend').replaceChildren(...months.map((m, i) => {
-      const b = el('button', 'col' + (m === month ? ' current' : ''));
+    $('trend').replaceChildren(...periods.map((p, i) => {
+      const b = el('button', 'col' + (p === period ? ' current' : ''));
       b.type = 'button';
-      b.title = `${monthName(m)}: ${money(values[i], home)}`;
+      b.title = `${periodName(p)}: ${money(values[i], home)}`;
       b.setAttribute('aria-label', b.title);
       const track = el('span', 'col-track');
       const fill = el('span', 'col-fill');
       fill.style.height = max ? `${values[i] / max * 100}%` : '0';
       track.append(fill);
-      b.append(el('span', 'col-value', m === month ? compact(values[i]) : '\u00a0'), track,
-        el('span', 'col-label', MONTHS[Number(m.slice(5)) - 1].slice(0, 3)));
-      b.addEventListener('click', () => { month = m; render(); });
+      b.append(el('span', 'col-value', p === period ? compact(values[i]) : '\u00a0'), track,
+        el('span', 'col-label', MONTHS[Number(p.slice(5, 7)) - 1]));
+      b.addEventListener('click', () => { period = p; render(); });
       return b;
     }));
 
     // Transactions by day
     $('clear-filter').hidden = !filter;
     $('clear-filter').textContent = filter ? `${CATS[filter]} ✕` : '';
-    const shown = inMonth.filter(t => (t.kind === 'expense' || t.kind === 'income')
+    const shown = inPeriod.filter(t => ['expense', 'income', 'refund'].includes(t.kind)
       && (!filter || (t.category === filter && t.kind === 'expense')));
     shown.sort((a, b) => b.date.localeCompare(a.date) || b.row.received_at.localeCompare(a.row.received_at));
     const days = new Map();
@@ -209,9 +293,9 @@
       $('days').append(el('p', 'muted empty', 'Nothing here yet. Paste a bank text or add an expense.'));
     }
 
-    const ignored = inMonth.filter(t => t.kind === 'ignored');
+    const ignored = inPeriod.filter(t => t.kind === 'ignored');
     $('ignored-card').hidden = !ignored.length;
-    $('ignored-summary').textContent = `Ignored this month (${ignored.length})`;
+    $('ignored-summary').textContent = `Ignored this period (${ignored.length})`;
     $('ignored').replaceChildren(...ignored.map(txRow));
   }
 
@@ -253,7 +337,7 @@
   function openEdit(t) {
     editing = t;
     delete form.category.dataset.picked;
-    const home = transactions().home;
+    const home = settings.currency;
     $('edit-title').textContent = t ? 'Edit' : 'Add expense';
     $('edit-raw').hidden = !(t && t.row.raw_text);
     $('edit-raw').textContent = t && t.row.raw_text ? t.row.raw_text : '';
@@ -334,7 +418,7 @@
         await S.update(editing.row.id, patch);
       }
       $('edit-dlg').close();
-      month = monthOf(date);
+      period = periodOf(date);
       await refresh();
     } catch (e) {
       $('edit-err').textContent = e.message;
@@ -365,7 +449,7 @@
   });
   paste.text.addEventListener('input', () => {
     const r = P.parse(paste.text.value);
-    const what = { expense: 'Spending', income: 'Money in', review: 'Needs a look', ignored: 'Ignored' }[r.kind];
+    const what = { expense: 'Spending', income: 'Money in', refund: 'Refund', review: 'Needs a look', ignored: 'Ignored' }[r.kind];
     $('paste-preview').textContent = paste.text.value.trim()
       ? [what, r.amount !== null ? money(r.amount, r.currency) : '', r.merchant, r.reason].filter(Boolean).join(' · ')
       : '';
@@ -378,7 +462,7 @@
     try {
       await S.add({ source: 'paste', raw_text: text, received_at: atNoon(paste.date.value) });
       $('paste-dlg').close();
-      month = monthOf(paste.date.value);
+      period = periodOf(paste.date.value);
       await refresh();
       toast('Added');
     } catch (e) {
@@ -398,23 +482,52 @@
     if (!S.cloudAvailable) $('settings-err').textContent = 'Sync is unavailable: the sign-in library did not load.';
   }
 
-  $('open-settings').addEventListener('click', () => {
-    prefs.budget.value = settings.budget ?? '';
+  // Blank counts as zero; anything that isn't a number is an error (null).
+  function optionalAmount(input, currency) {
+    const raw = input.value.trim();
+    if (!raw || /^0+([.,]0+)?$/.test(raw)) return 0;
+    return amountFrom(raw, currency);
+  }
+  function readPlan() {
+    const currency = prefs.currency.value.trim().toUpperCase() || 'AED';
+    const payday = Number(prefs.payday.value);
+    const salary = optionalAmount(prefs.salary, currency);
+    const savings = optionalAmount(prefs.savings, currency);
+    const fixed = Object.fromEntries(L.FIXED.map(([id]) => [id, optionalAmount(prefs[id], currency)]));
+    if (!/^[A-Z]{3}$/.test(currency)) return { error: 'Currency is a 3-letter code, like AED.' };
+    if (!Number.isInteger(payday) || payday < 1 || payday > 28) return { error: 'Payday is a day from 1 to 28.' };
+    if ([salary, savings, ...Object.values(fixed)].includes(null)) return { error: 'Amounts must be numbers.' };
+    return { currency, payday, salary: salary || null, savings, fixed };
+  }
+  function previewPlan() {
+    const plan = readPlan();
+    const pot = plan.error ? null : L.pot(plan);
+    $('plan-preview').textContent = pot === null ? 'Enter your salary to get a daily number.'
+      : pot > 0 ? `${whole(pot, plan.currency)} to spend each period, about ${whole(pot / 30, plan.currency)} a day.`
+        : '⚠ Nothing left after bills and savings.';
+  }
+  prefs.addEventListener('input', previewPlan);
+
+  function openSettings() {
+    prefs.salary.value = settings.salary || '';
+    prefs.savings.value = settings.savings || '';
+    for (const [id] of L.FIXED) prefs[id].value = (settings.fixed || {})[id] || '';
+    prefs.payday.value = settings.payday;
     prefs.currency.value = settings.currency;
     $('settings-err').textContent = '';
+    previewPlan();
     showAccount();
     $('settings-dlg').showModal();
-  });
+  }
+  $('open-settings').addEventListener('click', openSettings);
+  $('setup-plan').addEventListener('click', openSettings);
 
   prefs.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const raw = prefs.budget.value.trim();
-    const currency = prefs.currency.value.trim().toUpperCase();
-    const budget = raw ? amountFrom(raw, currency) : null;
-    if (raw && budget === null) { $('settings-err').textContent = 'Budget must be a number above zero.'; return; }
-    if (currency && !/^[A-Z]{3}$/.test(currency)) { $('settings-err').textContent = 'Currency is a 3-letter code, like USD.'; return; }
+    const plan = readPlan();
+    if (plan.error) { $('settings-err').textContent = plan.error; return; }
     try {
-      settings = Object.assign({}, settings, { budget, currency });
+      settings = Object.assign({}, settings, plan);
       await S.saveSettings(settings);
       $('settings-err').textContent = '';
       render();
@@ -480,7 +593,7 @@
   }
   $('export').addEventListener('click', () => {
     const head = ['date', 'type', 'amount', 'currency', 'merchant', 'category', 'note', 'message'];
-    const body = transactions().all
+    const body = transactions()
       .sort((a, b) => a.date.localeCompare(b.date))
       .map(t => [t.date, t.kind, t.amount, t.currency, t.merchant, CATS[t.category], t.note, t.row.raw_text].map(csvCell).join(','));
     const url = URL.createObjectURL(new Blob(['\ufeff' + [head.join(','), ...body].join('\r\n')], { type: 'text/csv' }));
@@ -494,8 +607,8 @@
   // ── Boot ───────────────────────────────────────────────────
   form.category.append(...P.CATEGORIES.map(([id, name]) => new Option(name, id)));
   for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
-  $('prev').addEventListener('click', () => { month = shiftMonth(month, -1); render(); });
-  $('next').addEventListener('click', () => { month = shiftMonth(month, 1); render(); });
+  $('prev').addEventListener('click', () => { period = L.shiftPeriod(period, -1); render(); });
+  $('next').addEventListener('click', () => { period = L.shiftPeriod(period, 1); render(); });
   $('clear-filter').addEventListener('click', () => { filter = null; render(); });
   // Texts arrive while the app is in the background.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

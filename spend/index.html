@@ -17,9 +17,9 @@
 </head>
 <body>
 <header class="top">
-  <button type="button" class="icon-btn" id="prev" aria-label="Previous month">‹</button>
-  <h1 id="month-label">Spend</h1>
-  <button type="button" class="icon-btn" id="next" aria-label="Next month">›</button>
+  <button type="button" class="icon-btn" id="prev" aria-label="Previous pay period">‹</button>
+  <h1 id="period-label">Spend</h1>
+  <button type="button" class="icon-btn" id="next" aria-label="Next pay period">›</button>
   <button type="button" class="icon-btn settings-btn" id="open-settings" aria-label="Settings">⚙︎</button>
 </header>
 
@@ -27,8 +27,10 @@
   <p class="banner" id="banner" hidden></p>
 
   <section class="card hero">
-    <div class="label">Spent</div>
+    <div class="label" id="hero-label">Spent</div>
     <div class="big" id="total">—</div>
+    <div class="message" id="message"></div>
+    <button type="button" class="btn primary" id="setup-plan" hidden>Set up your daily amount</button>
     <div id="budget" hidden>
       <div class="meter"><div class="meter-fill" id="meter-fill"></div></div>
       <div class="muted" id="budget-text"></div>
@@ -41,13 +43,15 @@
     <ul class="rows" id="review"></ul>
   </section>
 
+  <section class="tiles" id="watch" aria-label="Watch list"></section>
+
   <section class="card" id="cats-card" hidden>
     <h2>By category</h2>
     <ul class="bars" id="cats"></ul>
   </section>
 
   <section class="card" id="trend-card" hidden>
-    <h2>Last 6 months</h2>
+    <h2>Last 6 pay periods</h2>
     <div class="columns" id="trend"></div>
   </section>
 
@@ -82,6 +86,7 @@
     <div class="pair">
       <label>Type<select name="kind">
         <option value="expense">Spending</option>
+        <option value="refund">Refund</option>
         <option value="income">Money in</option>
         <option value="ignored">Ignore</option>
       </select></label>
@@ -117,11 +122,24 @@
   <h2>Settings</h2>
 
   <form id="prefs-form">
+    <h3>Your plan</h3>
+    <label>Monthly salary<input name="salary" type="text" inputmode="decimal" autocomplete="off"></label>
+    <label>Save each month<input name="savings" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+    <p class="muted">Set aside for fixed bills. Charges up to these amounts don't shrink your daily number.</p>
     <div class="pair">
-      <label>Monthly budget<input name="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="None"></label>
-      <label class="narrow">Currency<input name="currency" maxlength="3" autocapitalize="characters" autocomplete="off" placeholder="Auto"></label>
+      <label>Loans<input name="loans" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+      <label>Utilities &amp; phone<input name="bills" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></label>
     </div>
-    <button type="submit" class="btn">Save budget</button>
+    <div class="pair">
+      <label>Subscriptions &amp; gym<input name="subs" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+      <label>Money home<input name="family" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+    </div>
+    <div class="pair">
+      <label>Payday<input name="payday" type="number" inputmode="numeric" min="1" max="28" required></label>
+      <label class="narrow">Currency<input name="currency" maxlength="3" autocapitalize="characters" autocomplete="off"></label>
+    </div>
+    <p id="plan-preview"></p>
+    <button type="submit" class="btn">Save plan</button>
   </form>
 
   <h3>Account</h3>
@@ -170,6 +188,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="parser.js"></script>
+<script src="plan.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>
 </body>

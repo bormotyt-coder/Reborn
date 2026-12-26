@@ -57,9 +57,25 @@ test('cash withdrawal', () => {
   assert.strictEqual(P.categorize('', {}, 'AED 500.00 withdrawn from ATM'), 'cash');
 });
 
-test('salary and refunds are money in', () => {
+test('salary is money in, refunds are their own kind', () => {
   is('Salary of AED 10,000.00 has been credited to your account', { kind: 'income', amount: 10000 });
-  is('Refund of AED 30.00 for your purchase at Noon.com', { kind: 'income', amount: 30 });
+  is('Refund of AED 30.00 for your purchase at Noon.com', { kind: 'refund', amount: 30 });
+  is('Refund of AED 30.00 credited to your Credit Card', { kind: 'refund' });
+});
+
+test('credit card bill payments are not spending', () => {
+  for (const t of [
+    'Credit card payment of AED 3,200.50 was successful',
+    'AED 3,200.50 has been debited from your account towards your Credit Card ending 1111',
+    'Your payment of AED 3,200.50 has been received on your Credit Card',
+    'We have received your payment of AED 3,200.50 for Credit Card ending 1111',
+  ]) is(t, { kind: 'ignored', reason: 'Card bill payment', amount: 3200.5 });
+});
+
+test('purchases made with a credit card still count', () => {
+  is('Payment of AED 45.00 to Talabat using your Credit Card', { kind: 'expense', amount: 45 });
+  is('AED 45.00 debited for Credit Card purchase at Zara', { kind: 'expense' });
+  is('Purchase of AED 45.00 with Credit Card ending 1111 at Zara. Available limit AED 9,000', { kind: 'expense' });
 });
 
 test('"credit card" is not money in', () => {
@@ -87,9 +103,23 @@ test('marketing is ignored, unclear messages go to review', () => {
   is('A purchase was made on your card', { kind: 'review', amount: null });
 });
 
+test('delivery, nights out and fixed bills get their own categories', () => {
+  const is = (m, c) => assert.strictEqual(P.categorize(m, {}), c, m);
+  is('TALABAT', 'delivery'); is('Careem Food', 'delivery'); is('Noon Food', 'delivery');
+  is('Careem', 'transport'); is('Noon.com', 'shopping');
+  is('Sky Lounge', 'fun'); is('VOX Cinemas', 'fun');
+  is('Netflix', 'subs'); is('Gym Nation Fitness', 'subs');
+  is('DEWA', 'bills'); is('Lulu Exchange', 'family'); is('Lulu Hypermarket', 'groceries');
+});
+
+test('a utility named without "at" or "to" is still a bill', () => {
+  const text = 'AED 500 debited for DEWA';
+  assert.strictEqual(P.categorize(P.parse(text).merchant, {}, text), 'bills');
+});
+
 test('categories: keywords, then learned rules win', () => {
   assert.strictEqual(P.categorize('CARREFOUR MALL', {}), 'groceries');
-  assert.strictEqual(P.categorize('Uber Eats', {}), 'dining');
+  assert.strictEqual(P.categorize('Uber Eats', {}), 'delivery');
   assert.strictEqual(P.categorize('UBER *TRIP', {}), 'transport');
   assert.strictEqual(P.categorize('Corner Place', {}), 'other');
   assert.strictEqual(P.categorize('CORNER PLACE 0042', { 'corner place': 'dining' }), 'dining');

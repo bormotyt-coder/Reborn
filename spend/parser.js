@@ -2,7 +2,7 @@
 // Bank text parser. Pure functions, no DOM.
 //   parse(text)        → { kind, amount, currency, merchant, reason }
 //   categorize(m, rules) → category id
-// kind: 'expense' | 'income' | 'ignored' | 'review'
+// kind: 'expense' | 'income' | 'refund' | 'ignored' | 'review'
 //
 // The app stores the raw text and re-parses it on every load, so a fix
 // here also corrects history.
@@ -38,6 +38,15 @@
   const OUT_RE = /\b(debited|purchase[d]?|spent|paid|payment|withdrawn?|withdrawal|charged|transaction|txn|sent|transferred|transfer\s+to|pos|used)\b|покупка|оплата|списан|снятие|перевод/i;
   // These win over IN_RE: "AED 50 debited ... and received by X" is money out.
   const STRONG_OUT_RE = /\b(debited|purchase[d]?|spent|withdrawn?|withdrawal|charged)\b|покупка|списан|снятие/i;
+
+  // Paying the credit card bill is not new spending: each purchase already counted.
+  // (?:[^.]|\.\d) = stay inside one sentence, but step over decimal points.
+  const CARD_BILL = [
+    /\bcredit\s*card\s+(bill\s+)?(re)?payment\b/i,
+    /\b(payment|repayment|paid|transferred|transfer|debited)\b(?:[^.]|\.\d){0,60}?\b(towards?|to|for)\s+(your\s+|the\s+|my\s+)?([a-z]+\s+)?credit\s*card\b(?!\s+(purchase|transaction|fee))/i,
+    /\bpayment\b(?:[^.]|\.\d){0,60}?\b(received|credited)\b(?:[^.]|\.\d){0,30}?\bcredit\s*card\b/i,
+    /\breceived\b(?:[^.]|\.\d){0,20}?\bpayment\b(?:[^.]|\.\d){0,60}?\bcredit\s*card\b/i,
+  ];
 
   function toNumber(raw, currency) {
     let s = raw.replace(/[\s\u00a0\u202f]/g, '').replace(/[.,]+$/, '');
@@ -84,7 +93,7 @@
   const MERCHANT_END = `(?=\\s+(?:on|using|with|via|from|ref|reference|dated|avl|avail|available|bal|balance|has|was|is)\\b|\\s+(?:at\\s+\\d)|[,;\\n]|\\.(?:\\s|$)|\\s*$)`;
 
   function findMerchant(text, kind) {
-    const lead = kind === 'income' ? '(?:from|at|by)' : '(?:at|to|@)';
+    const lead = kind === 'income' || kind === 'refund' ? '(?:from|at|by)' : '(?:at|to|@)';
     const patterns = [
       /\b(?:merchant|payee|beneficiary)\s*[:\-]\s*([^,;.\n]{2,60})/gi,
       new RegExp(`(?:^|\\s)${lead}\\s+([^\\s,;][^,;\\n]{0,59}?)${MERCHANT_END}`, 'gi'),
@@ -113,8 +122,11 @@
     if (FAILED_RE.test(t)) return result('ignored', { reason: 'Declined or failed' });
 
     const found = findAmount(t);
+    if (!REFUND_RE.test(t) && CARD_BILL.some(re => re.test(t))) {
+      return result('ignored', Object.assign({ reason: 'Card bill payment' }, found));
+    }
     let kind = null;
-    if (REFUND_RE.test(t)) kind = 'income';
+    if (REFUND_RE.test(t)) kind = 'refund';
     else if (IN_RE.test(t) && !STRONG_OUT_RE.test(t)) kind = 'income';
     else if (OUT_RE.test(t)) kind = 'expense';
 
@@ -125,24 +137,30 @@
   }
 
   const CATEGORIES = [
-    ['groceries', 'Groceries'], ['dining', 'Eating out'], ['transport', 'Transport'],
-    ['shopping', 'Shopping'], ['bills', 'Bills & utilities'], ['home', 'Home & rent'],
-    ['health', 'Health & fitness'], ['fun', 'Entertainment'], ['travel', 'Travel'],
-    ['cash', 'Cash'], ['transfer', 'Transfers'], ['other', 'Other'],
+    ['delivery', 'Food delivery'], ['fun', 'Nights out & fun'], ['dining', 'Eating out'],
+    ['groceries', 'Groceries'], ['transport', 'Transport'], ['shopping', 'Shopping'],
+    ['travel', 'Travel'], ['health', 'Health'], ['home', 'Home & rent'],
+    ['loans', 'Loans'], ['bills', 'Utilities & phone'], ['subs', 'Subscriptions & gym'],
+    ['family', 'Money home'], ['cash', 'Cash'], ['transfer', 'Transfers'], ['other', 'Other'],
   ];
 
+  // First match wins, so the narrower names come first ("Careem Food" before "Careem").
   const KEYWORDS = [
     ['cash', /\b(atm|cash\s+withdrawal)\b|снятие/i],
-    ['dining', /uber\s?eats|talabat|deliveroo|doordash|wolt|zomato|swiggy|restaurant|cafe|café|coffee|starbucks|costa|mcdonald|kfc|burger|pizza|shawarma|bakery|ресторан|кафе/i],
-    ['groceries', /carrefour|lulu|spinneys|waitrose|supermarket|hypermarket|grocer|market|tesco|aldi|lidl|walmart|costco|whole\s?foods|trader\s?joe|пят[её]рочка|перекр[её]сток|магнит/i],
-    ['transport', /\b(uber|careem|bolt|lyft|taxi|metro|rta|salik|petrol|fuel|parking|shell|adnoc|enoc|chevron)\b|такси|метро/i],
-    ['travel', /airline|airways|emirates|etihad|flydubai|ryanair|booking\.com|airbnb|hotel|agoda|expedia/i],
-    ['health', /pharmacy|clinic|hospital|medical|dental|\bgym\b|fitness|iherb|boots|аптека/i],
-    ['bills', /\b(du|dewa|sewa|addc|etisalat|vodafone|orange|stc)\b|electric|water|internet|insurance|utilit|telecom|mobile\s+bill/i],
+    ['delivery', /talabat|deliveroo|uber\s?\*?\s?eats|careem\s?\*?\s?food|noon\s?\*?\s?food|zomato|doordash|wolt|swiggy|eat\s?easy/i],
+    ['loans', /\b(loan|emi|mortgage)\b/i],
+    ['subs', /netflix|spotify|youtube|disney|anghami|shahid|\bosn|apple\.com|itunes|icloud|google\s?\*?\s?(play|one)|\bgym\b|fitness/i],
+    ['family', /remittance|western\s?union|al\s?ansari|lulu\s?exchange|\bexchange\b|\bwise\b|remitly/i],
+    ['dining', /restaurant|cafe|café|coffee|starbucks|costa|mcdonald|kfc|burger|pizza|shawarma|bakery|ресторан|кафе/i],
+    ['groceries', /carrefour|lulu|spinneys|waitrose|choithram|union\s?coop|instashop|supermarket|hypermarket|grocer|market|tesco|aldi|lidl|walmart|costco|пят[её]рочка|перекр[её]сток|магнит/i],
+    ['transport', /\b(uber|careem|bolt|lyft|taxi|metro|rta|salik|petrol|fuel|parking|shell|adnoc|enoc|emarat)\b|такси|метро/i],
+    ['travel', /airline|airways|emirates|etihad|flydubai|air\s?arabia|ryanair|booking\.com|airbnb|hotel|agoda|expedia/i],
+    ['health', /pharmacy|clinic|hospital|medical|dental|iherb|boots|аптека/i],
+    ['bills', /\b(du|dewa|sewa|addc|etisalat|empower|vodafone|stc)\b|e&\s|electric|water|internet|insurance|utilit|telecom|mobile\s+bill/i],
     ['home', /\brent\b|ikea|home\s?centre|furniture|hardware/i],
-    ['fun', /netflix|spotify|cinema|youtube|steam|playstation|xbox|disney|apple\.com|itunes|google\s?play/i],
-    ['shopping', /amazon|noon\b|shein|temu|zara|h&m|nike|adidas|ikea|mall|store|shop|ozon|wildberries/i],
-    ['transfer', /\btransfer|remittance|перевод/i],
+    ['fun', /\b(bar|pub|lounge|club|nightclub|brewery)\b|cinema|vox|reel|platinumlist|ticket|steam|playstation|xbox/i],
+    ['shopping', /amazon|noon\b|shein|temu|zara|h&m|nike|adidas|namshi|sharaf|mall|store|shop|ozon|wildberries/i],
+    ['transfer', /\btransfer|перевод/i],
   ];
 
   const merchantKey = (m) => String(m || '').toLowerCase()
@@ -153,7 +171,9 @@
     if (key && rules && Object.prototype.hasOwnProperty.call(rules, key)) return rules[key];
     for (const [id, re] of KEYWORDS) if (re.test(merchant || '')) return id;
     if (!merchant && text) {
-      for (const [id, re] of KEYWORDS) if ((id === 'cash' || id === 'transfer') && re.test(text)) return id;
+      // Utilities are often named without "at"/"to": "debited for DEWA".
+      if (/\b(dewa|sewa|addc|etisalat|empower)\b/i.test(text)) return 'bills';
+      for (const [id, re] of KEYWORDS) if ((id === 'cash' || id === 'loans' || id === 'transfer') && re.test(text)) return id;
     }
     return 'other';
   }
