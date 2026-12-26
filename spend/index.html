@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://dudphzxmudnbqdkigwyt.supabase.co; img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spend">
+<meta name="theme-color" content="#f2f2ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>Spend</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <button type="button" class="icon-btn" id="prev" aria-label="Previous month">‹</button>
+  <h1 id="month-label">Spend</h1>
+  <button type="button" class="icon-btn" id="next" aria-label="Next month">›</button>
+  <button type="button" class="icon-btn settings-btn" id="open-settings" aria-label="Settings">⚙︎</button>
+</header>
+
+<main>
+  <p class="banner" id="banner" hidden></p>
+
+  <section class="card hero">
+    <div class="label">Spent</div>
+    <div class="big" id="total">—</div>
+    <div id="budget" hidden>
+      <div class="meter"><div class="meter-fill" id="meter-fill"></div></div>
+      <div class="muted" id="budget-text"></div>
+    </div>
+    <div class="muted" id="subtotals"></div>
+  </section>
+
+  <section class="card" id="review-card" hidden>
+    <h2>Needs a look</h2>
+    <ul class="rows" id="review"></ul>
+  </section>
+
+  <section class="card" id="cats-card" hidden>
+    <h2>By category</h2>
+    <ul class="bars" id="cats"></ul>
+  </section>
+
+  <section class="card" id="trend-card" hidden>
+    <h2>Last 6 months</h2>
+    <div class="columns" id="trend"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Transactions</h2>
+      <button type="button" class="chip" id="clear-filter" hidden></button>
+    </div>
+    <div id="days"></div>
+  </section>
+
+  <details class="card" id="ignored-card" hidden>
+    <summary id="ignored-summary"></summary>
+    <ul class="rows" id="ignored"></ul>
+  </details>
+</main>
+
+<nav class="actions">
+  <button type="button" class="btn" id="open-paste">Paste bank text</button>
+  <button type="button" class="btn primary" id="open-add">Add expense</button>
+</nav>
+
+<dialog id="edit-dlg">
+  <form method="dialog" id="edit-form">
+    <h2 id="edit-title">Add expense</h2>
+    <blockquote id="edit-raw" hidden></blockquote>
+    <div class="pair">
+      <label>Amount<input name="amount" type="text" inputmode="decimal" autocomplete="off" required></label>
+      <label class="narrow">Currency<input name="currency" maxlength="3" autocapitalize="characters" autocomplete="off" required></label>
+    </div>
+    <label>Where<input name="merchant" autocomplete="off" maxlength="60"></label>
+    <div class="pair">
+      <label>Type<select name="kind">
+        <option value="expense">Spending</option>
+        <option value="income">Money in</option>
+        <option value="ignored">Ignore</option>
+      </select></label>
+      <label>Date<input name="date" type="date" required></label>
+    </div>
+    <label>Category<select name="category"></select></label>
+    <label class="check" id="remember-row"><input name="remember" type="checkbox" checked><span id="remember-text"></span></label>
+    <label>Note<input name="note" autocomplete="off" maxlength="200"></label>
+    <p class="err" id="edit-err" role="alert"></p>
+    <div class="buttons">
+      <button type="button" class="btn danger" id="edit-delete">Delete</button>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="paste-dlg">
+  <form method="dialog" id="paste-form">
+    <h2>Paste bank text</h2>
+    <label>Message<textarea name="text" rows="5" maxlength="2000" required></textarea></label>
+    <label>Date<input name="date" type="date" required></label>
+    <p class="muted" id="paste-preview"></p>
+    <p class="err" id="paste-err" role="alert"></p>
+    <div class="buttons">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings-dlg">
+  <h2>Settings</h2>
+
+  <form id="prefs-form">
+    <div class="pair">
+      <label>Monthly budget<input name="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="None"></label>
+      <label class="narrow">Currency<input name="currency" maxlength="3" autocapitalize="characters" autocomplete="off" placeholder="Auto"></label>
+    </div>
+    <button type="submit" class="btn">Save budget</button>
+  </form>
+
+  <h3>Account</h3>
+  <form id="auth-form">
+    <p class="muted">Sign in (same account as reBorn) to sync and to receive bank texts automatically.</p>
+    <label>Email<input name="email" type="email" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" minlength="6" required></label>
+    <div class="buttons">
+      <button type="button" class="btn" id="sign-up">Create account</button>
+      <button type="submit" class="btn primary">Sign in</button>
+    </div>
+  </form>
+  <div id="account" hidden>
+    <p class="muted" id="account-email"></p>
+    <button type="button" class="btn" id="sign-out">Sign out</button>
+    <p class="muted">This also signs reBorn out on this device.</p>
+
+    <h3>Automatic bank texts (iPhone)</h3>
+    <button type="button" class="btn" id="new-key">Create Shortcut key</button>
+    <div id="key-box" hidden>
+      <p class="muted">Copy these now. The key is shown only once.</p>
+      <div class="copy"><span>URL</span><code id="k-url"></code><button type="button" class="chip" data-copy="k-url">Copy</button></div>
+      <div class="copy"><span>apikey</span><code id="k-api"></code><button type="button" class="chip" data-copy="k-api">Copy</button></div>
+      <div class="copy"><span>p_token</span><code id="k-token"></code><button type="button" class="chip" data-copy="k-token">Copy</button></div>
+      <button type="button" class="btn" id="test-key">Check connection</button>
+    </div>
+    <ol class="steps">
+      <li>Shortcuts app → <b>Automation</b> → <b>+</b> → <b>Message</b>.</li>
+      <li>Set <b>Message Contains</b> to a word every bank text has (often the currency code), or pick the bank as <b>Sender</b> if it is a contact.</li>
+      <li>Choose <b>Run Immediately</b>, then <b>New Blank Automation</b>.</li>
+      <li>Add <b>Get Contents of URL</b> and paste the URL.</li>
+      <li>Method <b>POST</b>. Add header <b>apikey</b>.</li>
+      <li>Request Body <b>JSON</b>: text field <b>p_token</b>, and text field <b>p_body</b> set to the <b>Shortcut Input</b> variable.</li>
+    </ol>
+  </div>
+  <p class="err" id="settings-err" role="alert"></p>
+
+  <h3>Data</h3>
+  <div class="buttons">
+    <button type="button" class="btn" id="export">Export CSV</button>
+    <button type="button" class="btn primary" data-close>Done</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
+<script src="parser.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
